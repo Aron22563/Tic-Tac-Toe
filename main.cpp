@@ -19,8 +19,10 @@ int main() {
   noecho();
 
   // GENERAL SCREEN
-  int rows, cols;
+  int rows;
+  int cols;
   getmaxyx(stdscr, rows, cols);
+  std::vector<field> map(rows * cols);
 
   // BOTTOM MENU
   int bottom_menu_height = 5;
@@ -122,7 +124,9 @@ bool valid_coordinates(WINDOW *grid, int step_y, int step_x, int player_y,
   return (new_y >= 0 && new_y < rows - 1) && (new_x >= 1 && new_x < cols - 1);
 }
 bool loadPlayerPosition(std::vector<field> *map, WINDOW *win, int player_y,
-                        int player_x) { return true; }
+                        int player_x) {
+  return true;
+}
 bool field_is_free(WINDOW *win, int player_y, int player_x) { return true; }
 
 void field_place_sign(WINDOW *win, int player_y, int player_x) {}
