@@ -4,7 +4,6 @@ bool valid_coordinates(WINDOW *win, int step_x, int step_y, int player_x,
                        int player_y);
 
 int main() {
-
   //NCURSES INIT
   initscr();
   cbreak();
@@ -55,7 +54,7 @@ int main() {
 
     switch (c) {
     case KEY_DOWN:
-      if (valid_coordinates(grid, 1, 0, player_y, player_x)) player_y += 10;
+      if (valid_coordinates(grid, 10, 0, player_y, player_x)) player_y += 10;
       else mvwprintw(bottom_menu, 3, 1, "Not a valid move!");
       break;
     case KEY_UP:
@@ -96,5 +95,5 @@ bool valid_coordinates(WINDOW *grid, int step_y, int step_x, int player_y,
   int new_y = player_y + step_y;
   int new_x = player_x + step_x;
 
-  return (new_y >= 0 && new_y < rows) && (new_x >= 0 && new_x < cols);
+  return (new_y >= 0 && new_y < rows-1) && (new_x >= 1 && new_x < cols-1);
 }
