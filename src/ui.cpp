@@ -6,6 +6,10 @@
 #include <clocale>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
+
+#include "ttt/protocol.hpp"
 
 namespace ttt::ui {
 namespace {
@@ -80,18 +84,32 @@ attr_t color(ColorPair pair) {
 // ---------------------------------------------------------------------------
 class TerminalUi {
  public:
-  explicit TerminalUi(Game& game) : game_(game) { layout(); }
+  TerminalUi(Game& game, std::optional<Online> online)
+      : game_(game), online_(std::move(online)) {
+    if (online_) {
+      timeout(kPollMs);  // wake regularly to check the network
+    }
+    layout();
+  }
 
   void run() {
     for (bool running = true; running;) {
+      poll_network();
       render();
       running = handle_key(getch());
     }
   }
 
  private:
+  static constexpr int kPollMs = 50;
+
+  [[nodiscard]] bool online() const { return online_.has_value(); }
+
   // Returns false when the user asked to quit.
   bool handle_key(int key) {
+    if (key == ERR) {  // poll timeout, no input
+      return true;
+    }
     message_.clear();
 
     switch (key) {
@@ -137,8 +155,7 @@ class TerminalUi {
         break;
       case 'r':
       case 'R':
-        game_.new_round();
-        cursor_ = kCenter;
+        request_new_round();
         break;
       default:
         message_ = "No matching key found!";
@@ -156,9 +173,93 @@ class TerminalUi {
     }
   }
 
+  void start_new_round() {
+    game_.new_round();
+    cursor_ = kCenter;
+    ++round_;
+  }
+
+  void request_new_round() {
+    if (online()) {
+      if (!connected_) {
+        message_ = "Opponent disconnected.";
+        return;
+      }
+      if (!game_.round_over()) {
+        message_ = "Finish the current round first.";
+        return;
+      }
+      send(protocol::NewRound{round_ + 1});
+    }
+    start_new_round();
+  }
+
+  void send(const protocol::Message& message) {
+    if (!online_->peer.send_line(protocol::encode(message))) {
+      disconnect("Connection lost.");
+    }
+  }
+
+  void disconnect(const std::string& reason) {
+    connected_ = false;
+    message_ = reason;
+  }
+
+  // Applies everything the opponent has sent since the last call.
+  void poll_network() {
+    if (!online() || !connected_) {
+      return;
+    }
+    std::vector<std::string> lines;
+    const auto state = online_->peer.receive(lines);
+    for (const std::string& line : lines) {
+      if (!apply_remote(line)) {
+        disconnect("Opponent sent an invalid message; disconnected.");
+        return;
+      }
+    }
+    if (state == net::Peer::State::Closed) {
+      disconnect("Opponent disconnected.");
+    }
+  }
+
+  // Returns false if the message is malformed or illegal in the current state.
+  bool apply_remote(const std::string& line) {
+    const auto message = protocol::decode(line);
+    if (!message) {
+      return false;
+    }
+    if (const auto* move = std::get_if<protocol::Move>(&*message)) {
+      return game_.current_player() != online_->local &&
+             game_.play(move->pos) == MoveResult::Placed;
+    }
+    const int requested = std::get<protocol::NewRound>(*message).round;
+    if (requested <= round_) {
+      return true;  // both players asked at the same time
+    }
+    if (requested != round_ + 1 || !game_.round_over()) {
+      return false;
+    }
+    start_new_round();
+    return true;
+  }
+
   void place() {
+    if (online()) {
+      if (!connected_) {
+        message_ = "Opponent disconnected.";
+        return;
+      }
+      if (!game_.round_over() && game_.current_player() != online_->local) {
+        message_ = "Not your turn!";
+        return;
+      }
+    }
     switch (game_.play(cursor_)) {
       case MoveResult::Placed:
+        if (online()) {
+          send(protocol::Move{cursor_});
+        }
         break;
       case MoveResult::Occupied:
         message_ = "That field is already taken!";
@@ -281,14 +382,27 @@ class TerminalUi {
 
   [[nodiscard]] std::string status_line() const {
     std::string status;
+    if (online()) {
+      status = std::string("You are ") + to_char(online_->local) + ".  ";
+    }
     if (!game_.round_over()) {
-      status =
-          std::string("Player ") + to_char(game_.current_player()) + "'s turn";
+      if (online()) {
+        status += game_.current_player() == online_->local ? "Your turn"
+                                                           : "Opponent's turn";
+      } else {
+        status += std::string("Player ") + to_char(game_.current_player()) +
+                  "'s turn";
+      }
     } else if (const auto winner = game_.winner()) {
-      status = std::string("Player ") + to_char(*winner) +
-               " wins!  Press 'r' for a new round.";
+      status +=
+          online() ? (*winner == online_->local ? "You win!" : "Opponent wins!")
+                   : std::string("Player ") + to_char(*winner) + " wins!";
+      status += "  Press 'r' for a new round.";
     } else {
-      status = "It's a draw!  Press 'r' for a new round.";
+      status += "It's a draw!  Press 'r' for a new round.";
+    }
+    if (online() && !connected_) {
+      status += "  [offline - press 'q' to quit]";
     }
     if (!message_.empty()) {
       status += "   " + message_;
@@ -320,6 +434,9 @@ class TerminalUi {
   static constexpr Position kCenter{1, 1};
 
   Game& game_;
+  std::optional<Online> online_;
+  bool connected_ = true;
+  int round_ = 0;  // round number, in step with the opponent when online
   Position cursor_ = kCenter;
   std::string message_;
   bool too_small_ = false;
@@ -329,9 +446,9 @@ class TerminalUi {
 
 }  // namespace
 
-void run(Game& game) {
+void run(Game& game, std::optional<Online> online) {
   CursesSession session;  // must outlive the windows owned by TerminalUi
-  TerminalUi ui{game};
+  TerminalUi ui{game, std::move(online)};
   ui.run();
 }
 

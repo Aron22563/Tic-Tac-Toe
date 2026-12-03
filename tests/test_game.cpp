@@ -5,6 +5,7 @@
 #include "check.hpp"
 #include "ttt/board.hpp"
 #include "ttt/game.hpp"
+#include "ttt/protocol.hpp"
 
 namespace {
 
@@ -106,9 +107,32 @@ void game_new_round_alternates_starter_and_keeps_score() {
   CHECK(game.current_player() == Player::X);
 }
 
+void protocol_round_trips() {
+  using namespace ttt::protocol;
+  const auto move = decode(encode(Move{{2, 1}}));
+  CHECK(move.has_value());
+  CHECK(std::get<Move>(*move).pos == (Position{2, 1}));
+
+  const auto round = decode(encode(NewRound{3}));
+  CHECK(round.has_value());
+  CHECK(std::get<NewRound>(*round).round == 3);
+}
+
+void protocol_rejects_malformed_input() {
+  using ttt::protocol::decode;
+  for (const char* bad :
+       {"", "MOVE", "MOVE ", "MOVE 1", "MOVE 1 ", "MOVE 1 2 3", "MOVE 3 0",
+        "MOVE -1 0", "MOVE a b", "MOVE  1 1", "move 1 1", "NEWROUND",
+        "NEWROUND 0", "NEWROUND x", "NEWROUND 1 2", "HELLO"}) {
+    CHECK(!decode(bad).has_value());
+  }
+}
+
 }  // namespace
 
 int main() {
+  protocol_round_trips();
+  protocol_rejects_malformed_input();
   board_rejects_occupied_and_out_of_range();
   board_detects_every_winning_line();
   board_full_and_clear();
